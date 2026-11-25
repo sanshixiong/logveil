@@ -1,0 +1,17 @@
+{
+  "extension.displayName": "LogVeil · 日志隐读",
+  "extension.description": "在 VS Code 底部面板中分页阅读本地文本日志，并添加书签。",
+  "command.show": "LogVeil：显示 log",
+  "command.toggleContent": "LogVeil：隐藏或显示正文",
+  "command.open": "LogVeil：打开本地文件",
+  "command.encrypt": "LogVeil：加密当前文件",
+  "command.addBookmark": "LogVeil：添加书签",
+  "command.bookmarks": "LogVeil：书签",
+  "command.search": "LogVeil：搜索",
+  "command.encoding": "LogVeil：文件编码",
+  "command.fontSettings": "LogVeil：显示设置",
+  "command.fontSize": "LogVeil：字号",
+  "command.fontFamily": "LogVeil：字体",
+  "view.container": "Log",
+  "view.reader": "Log"
+}

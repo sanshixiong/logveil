@@ -1,0 +1,56 @@
+{
+  "name": "logveil",
+  "displayName": "%extension.displayName%",
+  "description": "%extension.description%",
+  "version": "1.0.0",
+  "publisher": "sanshixiong",
+  "repository": { "type": "git", "url": "https://github.com/sanshixiong/logveil.git" },
+  "license": "MIT",
+  "icon": "media/marketplace-icon.png",
+  "private": true,
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Other"],
+  "main": "./src/extension.js",
+  "activationEvents": ["onStartupFinished"],
+  "l10n": "./l10n",
+  "files": ["src", "media", "l10n", "package.nls.json", "package.nls.zh-cn.json", "CHANGELOG.md", "LICENSE"],
+  "contributes": {
+    "commands": [
+      { "command": "personalLogReader.show", "title": "%command.show%" },
+      { "command": "personalLogReader.toggleContent", "title": "%command.toggleContent%" },
+      { "command": "personalLogReader.open", "title": "%command.open%", "icon": "$(folder-opened)" },
+      { "command": "personalLogReader.encrypt", "title": "%command.encrypt%", "icon": "$(lock)" },
+      { "command": "personalLogReader.addBookmark", "title": "%command.addBookmark%", "icon": "$(bookmark)" },
+      { "command": "personalLogReader.bookmarks", "title": "%command.bookmarks%", "icon": "$(list-unordered)" },
+      { "command": "personalLogReader.search", "title": "%command.search%", "icon": "$(search)" },
+      { "command": "personalLogReader.encoding", "title": "%command.encoding%", "icon": "$(symbol-string)" },
+      { "command": "personalLogReader.fontSettings", "title": "%command.fontSettings%", "icon": "$(text-size)" },
+      { "command": "personalLogReader.fontSize", "title": "%command.fontSize%" },
+      { "command": "personalLogReader.fontFamily", "title": "%command.fontFamily%" }
+    ],
+    "menus": {
+      "view/title": [
+        { "command": "personalLogReader.open", "when": "view == personalLogReader.reader", "group": "navigation@1" },
+        { "command": "personalLogReader.addBookmark", "when": "view == personalLogReader.reader", "group": "navigation@2" },
+        { "command": "personalLogReader.bookmarks", "when": "view == personalLogReader.reader", "group": "navigation@3" },
+        { "command": "personalLogReader.search", "when": "view == personalLogReader.reader", "group": "navigation@4" },
+        { "command": "personalLogReader.fontSettings", "when": "view == personalLogReader.reader", "group": "navigation@5" },
+        { "command": "personalLogReader.encrypt", "when": "view == personalLogReader.reader", "group": "navigation@6" }
+      ]
+    },
+    "viewsContainers": {
+      "panel": [
+        { "id": "personalLogReader", "title": "%view.container%", "icon": "media/icon.svg" }
+      ]
+    },
+    "views": {
+      "personalLogReader": [
+        { "id": "personalLogReader.reader", "name": "%view.reader%", "type": "webview" }
+      ]
+    }
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "package": "node scripts/package.js"
+  }
+}

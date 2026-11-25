@@ -1,0 +1,17 @@
+{
+  "extension.displayName": "LogVeil",
+  "extension.description": "Read local text logs in the VS Code panel with pages and bookmarks.",
+  "command.show": "LogVeil: Show Log",
+  "command.toggleContent": "LogVeil: Hide or Show Content",
+  "command.open": "LogVeil: Open Local File",
+  "command.encrypt": "LogVeil: Encrypt Current File",
+  "command.addBookmark": "LogVeil: Add Bookmark",
+  "command.bookmarks": "LogVeil: Bookmarks",
+  "command.search": "LogVeil: Search",
+  "command.encoding": "LogVeil: File Encoding",
+  "command.fontSettings": "LogVeil: Display Settings",
+  "command.fontSize": "LogVeil: Font Size",
+  "command.fontFamily": "LogVeil: Font Family",
+  "view.container": "Log",
+  "view.reader": "Log"
+}
