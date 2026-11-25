@@ -24,14 +24,14 @@ npm run package
 
 在 Visual Studio Marketplace 的 `sanshixiong` 发布者页面创建 Trusted Publishing 策略：Repository owner 填 `sanshixiong`，Repository 填 `logveil`，Workflow 填 `publish.yml`，Environment 留空。
 
-提交并推送代码后，推送与 `package.json` 版本一致的标签（例如版本 `1.0.0` 使用 `v1.0.0`）。GitHub Actions 会先检查版本并运行测试，再通过 OIDC 发布，无需保存个人访问令牌。可在 GitHub 仓库的 Actions 页面查看结果；已发布的版本号不能重复使用。
+确认 `package.json` 版本和 [更新说明](../CHANGELOG.md) 中的同名版本章节，然后提交并推送到 `main`。在 GitHub 仓库的 **Actions → Publish extension → Run workflow** 中选择 `main` 并运行。
 
-```text
-git tag v1.0.0
-git push origin v1.0.0
-```
+工作流会检查 GitHub 标签和 Release 是否已存在，运行测试，通过 OIDC 发布到插件市场，再为当前提交创建版本标签和 GitHub Release。Release notes 来自更新说明的对应版本章节，无需保存个人访问令牌。仅允许可信人员运行发布工作流或创建发布标签，并在发布前审查对应提交。
 
-仅允许可信人员创建或更新发布标签，并在发布前审查对应提交。
+如果工作流失败，请先查看 Actions 日志，并到 Marketplace 确认该版本是否已发布：
+
+- **尚未发布**：修复问题后重新运行。已存在的 GitHub 标签或 Release 会阻止运行，需先核实并由维护者处理。
+- **已经发布**：不要重复发布该版本。如果创建标签或 GitHub Release 的步骤失败，请按照 Actions 日志中的提交 SHA 和版本，在 GitHub 手动补建缺失的标签或 Release，并从更新说明复制对应内容。已发布版本号不能重复使用。
 
 ## English
 
@@ -57,11 +57,11 @@ The VSIX is created in `dist`. After a successful build, other versions of the L
 
 Create a Trusted Publishing policy on the `sanshixiong` publisher page in Visual Studio Marketplace: set Repository owner to `sanshixiong`, Repository to `logveil`, Workflow to `publish.yml`, and leave Environment empty.
 
-After committing and pushing the code, push a tag matching the version in `package.json` (for example, `v1.0.0` for version `1.0.0`). GitHub Actions checks the version and runs tests before publishing via OIDC, without a personal access token. Check the repository's Actions page for the result; published version numbers cannot be reused.
+Check the `package.json` version and its matching section in the [changelog](../CHANGELOG.md), then commit and push to `main`. In the GitHub repository, select **Actions → Publish extension → Run workflow**, choose `main`, and run it.
 
-```text
-git tag v1.0.0
-git push origin v1.0.0
-```
+The workflow checks for an existing GitHub tag or Release, runs tests, publishes to Marketplace via OIDC, and then creates a version tag and GitHub Release for the current commit. Release notes come from the matching changelog section; no personal access token is stored. Only allow trusted people to run the publishing workflow or create release tags, and review the commit before publishing.
 
-Only allow trusted people to create or update release tags, and review the tagged commit before publishing.
+If the workflow fails, check the Actions logs and confirm whether the version was published in Marketplace:
+
+- **Not published**: Fix the issue and rerun. An existing GitHub tag or Release blocks the workflow and must first be reviewed and handled by a maintainer.
+- **Already published**: Do not publish the same version again. If tag or GitHub Release creation failed, use the commit SHA and version from the Actions logs to manually create the missing tag or Release on GitHub, and copy the matching changelog section. Published version numbers cannot be reused.
