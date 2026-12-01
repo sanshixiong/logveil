@@ -13,13 +13,19 @@ body { background: var(--vscode-editor-background); color: var(--vscode-editor-f
   border-left: 1px solid var(--vscode-panel-border, var(--vscode-widget-border));
   font: var(--vscode-font-size, 13px) var(--vscode-font-family, sans-serif);
 }
-.panel-header { display: flex; justify-content: space-between; align-items: center; padding-left: 8px; border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-widget-border)); }
-#closePanel { padding: 2px 8px; border: 0; background: transparent; color: var(--vscode-foreground); cursor: pointer; font: inherit; font-size: 16px; }
-#closePanel:hover { background: var(--vscode-list-hoverBackground); }
+.panel-header { display: flex; align-items: center; padding-left: 8px; border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-widget-border)); }
+#panelTitle { flex: 1; min-width: 0; }
+#closePanel, #addBookmark { padding: 2px 8px; border: 0; background: transparent; color: var(--vscode-foreground); cursor: pointer; font: inherit; font-size: 16px; }
+#closePanel:hover, #addBookmark:hover { background: var(--vscode-list-hoverBackground); }
 .side-panel { min-height: 0; flex: 1; overflow: auto; }
 #searchPanel { display: flex; flex-direction: column; padding: 6px; gap: 5px; }
 .back { margin: 6px; padding: 4px 6px; border: 0; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); cursor: pointer; font: inherit; }
 #searchPanel .back { margin: 0; align-self: flex-start; }
+#chapterForm { display: grid; gap: 5px; padding: 6px; }
+#chapterForm label { display: grid; gap: 4px; color: var(--vscode-descriptionForeground); }
+#chapterForm select, #chapterPattern { width: 100%; min-width: 0; padding: 4px; font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); }
+#chapterApply { padding: 4px; border: 0; color: var(--vscode-button-foreground); background: var(--vscode-button-background); cursor: pointer; font: inherit; }
+#chapterApply:hover { background: var(--vscode-button-hoverBackground); }
 .back:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground); }
 .back:disabled { opacity: .5; cursor: default; }
 .font-panel { padding: 8px; }
@@ -59,7 +65,7 @@ body { background: var(--vscode-editor-background); color: var(--vscode-editor-f
 .bookmark-row .side-item { flex: 1; }
 .remove { padding: 2px 8px; }
 .side-item:hover, .remove:hover { background: var(--vscode-list-hoverBackground); }
-.side-item:focus-visible, .remove:focus-visible, .back:focus-visible, .font-panel select:focus-visible, #closePanel:focus-visible, #searchInput:focus-visible, #searchSubmit:focus-visible, .more:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.side-item:focus-visible, .remove:focus-visible, .back:focus-visible, .font-panel select:focus-visible, #closePanel:focus-visible, #addBookmark:focus-visible, #chapterForm select:focus-visible, #chapterPattern:focus-visible, #chapterApply:focus-visible, #searchInput:focus-visible, #searchSubmit:focus-visible, .more:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 #searchResults { min-height: 0; flex: 1; overflow: auto; }
 .result { padding-left: 5px; }
 #preview {
@@ -101,7 +107,7 @@ body { background: var(--vscode-editor-background); color: var(--vscode-editor-f
   background: var(--vscode-editor-background);
   color: var(--vscode-editor-foreground);
 }
-#reader:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+#reader:focus { outline: none; }
 #reader.idle { opacity: 0; }
 #content, #measure { margin: 0; line-height: 1.5; white-space: break-spaces; overflow-wrap: anywhere; tab-size: 4; }
 #measure { position: absolute; top: -100000px; left: 0; visibility: hidden; }

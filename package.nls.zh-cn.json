@@ -7,6 +7,7 @@
   "command.encrypt": "LogVeil：加密当前文件",
   "command.addBookmark": "LogVeil：添加书签",
   "command.bookmarks": "LogVeil：书签",
+  "command.chapters": "LogVeil：切割列表",
   "command.search": "LogVeil：搜索",
   "command.encoding": "LogVeil：文件编码",
   "command.fontSettings": "LogVeil：显示设置",

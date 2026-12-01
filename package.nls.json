@@ -7,6 +7,7 @@
   "command.encrypt": "LogVeil: Encrypt Current File",
   "command.addBookmark": "LogVeil: Add Bookmark",
   "command.bookmarks": "LogVeil: Bookmarks",
+  "command.chapters": "LogVeil: Sections",
   "command.search": "LogVeil: Search",
   "command.encoding": "LogVeil: File Encoding",
   "command.fontSettings": "LogVeil: Display Settings",

@@ -12,6 +12,7 @@ test('hides outside the text, reveals before paging, and routes sidebar actions'
   const elements = {};
   let timers = 0;
   let interval;
+  let resize;
   let now = new Date(2026, 0, 1, 0, 1, 0).getTime();
   class Clock extends Date {
     static now() { return now; }
@@ -20,7 +21,7 @@ test('hides outside the text, reveals before paging, and routes sidebar actions'
     return {
       listeners: {}, style: {}, textContent: '', children: [], value: '',
       classList: { toggle(name, enabled) { this[name] = enabled; } },
-      addEventListener(type, handler) { this.listeners[type] = handler; },
+      addEventListener(type, handler, capture) { this.listeners[capture ? `${type}:capture` : type] = handler; },
       setAttribute() {},
       replaceChildren() { this.children = []; },
       append(...children) { this.children.push(...children); },
@@ -30,7 +31,10 @@ test('hides outside the text, reveals before paging, and routes sidebar actions'
     };
   }
   for (const id of ['app', 'stage', 'fake', 'measure', 'reader', 'content', 'empty', 'loading', 'sidebar',
-    'panelTitle', 'closePanel', 'bookmarksPanel', 'searchPanel', 'fontPanel', 'fontSizeLabel',
+    'panelTitle', 'closePanel', 'addBookmark', 'bookmarksPanel', 'chaptersPanel', 'chapterBack',
+    'chapterForm', 'chapterRuleLabel', 'chapterRule', 'chapterChinese', 'chapterNumberedChinese',
+    'chapterMarkdown', 'chapterNumbered', 'chapterCustomText', 'chapterCustom', 'chapterPattern', 'chapterApply',
+    'chapterStatus', 'chapterResults', 'searchPanel', 'fontPanel', 'fontSizeLabel',
     'fontFamilyLabel', 'fontSize', 'fontFamily', 'encodingLabel', 'encoding', 'encodingAuto', 'encodingDetected',
     'bookmarkBack', 'searchBack', 'bookmarksList',
     'bookmarksEmpty', 'searchInput', 'searchSubmit', 'searchStatus', 'searchResults',
@@ -41,21 +45,31 @@ test('hides outside the text, reveals before paging, and routes sidebar actions'
     return { height: lines * 10 };
   };
   Object.defineProperty(elements.measure, 'scrollWidth', { get() { return 40; } });
+  const selection = {
+    isCollapsed: true, anchorNode: null, focusNode: null, clears: 0,
+    removeAllRanges() { this.isCollapsed = true; this.clears++; }
+  };
   const window = {
     innerHeight: 400,
     addEventListener(type, handler) { windowListeners[type] = handler; },
-    getSelection() { return { isCollapsed: true }; }
+    getSelection() { return selection; }
   };
   const source = fs.readFileSync(path.join(__dirname, '..', 'media', 'reader.js'), 'utf8');
   vm.runInNewContext(source, {
     acquireVsCodeApi: () => ({ postMessage: message => messages.push(message) }),
     document: { getElementById: id => elements[id], createElement: element, fonts: { addEventListener() {}, ready: Promise.resolve() } },
     window, getComputedStyle: () => ({ paddingLeft: '0', paddingRight: '0', paddingTop: '0', paddingBottom: '0' }),
-    ResizeObserver: class { observe() {} },
+    ResizeObserver: class { constructor(handler) { resize = handler; } observe() {} },
     setTimeout: () => { timers++; },
     setInterval: (handler, delay) => { interval = { handler, delay }; },
     Date: Clock
   });
+  const keydown = (key, options = {}) => {
+    let prevented = false;
+    elements.reader.listeners.keydown({ key, ...options, preventDefault() { prevented = true; } });
+    return prevented;
+  };
+  assert.equal(keydown('h'), false);
   assert.equal(interval.delay, 5 * 60 * 1000);
   const initialLogs = elements.fake.textContent;
   assert.ok(initialLogs.startsWith('2025-12-31 23:52:41 '));
@@ -74,6 +88,13 @@ test('hides outside the text, reveals before paging, and routes sidebar actions'
     labels: {
       empty: 'empty', loading: 'loading', encrypting: 'encrypting', reader: 'reader', tooSmall: 'small',
       bookmarks: 'Bookmarks', search: 'Search', noBookmarks: 'none', bookmark: 'Bookmark #{0}',
+      addBookmark: 'Add bookmark', chapters: 'Sections', chapterRule: 'Rule',
+      chapterChinese: 'Chinese', chapterNumberedChinese: 'Numbered Chinese',
+      chapterMarkdown: 'Markdown', chapterNumbered: 'Numbered', chapterCustom: 'Custom',
+      chapterCustomText: 'Text', chapterTextPattern: 'Text pattern', chapterTextExample: 'Example: *.第*次 ***', chapterPattern: 'Pattern',
+      chapterApply: 'Apply', chapterLoading: 'Finding',
+      chapterEmpty: 'No sections', chapterCount: '{0} sections', chapterLimit: 'Limit',
+      chapterError: 'Error', chapterInvalid: 'Invalid', searchNoFile: 'Open a file',
       fontSettings: 'Font settings', fontSize: 'Font size', fontFamily: 'Font family',
       encoding: 'File encoding', autoEncoding: 'Auto detect', detectedEncoding: 'Detected: {0}',
       microsoftYaHei: 'Microsoft YaHei', back: 'Back',
@@ -94,6 +115,7 @@ test('hides outside the text, reveals before paging, and routes sidebar actions'
   assert.equal(elements.encoding.disabled, true);
   elements.sidebar.hidden = true;
   windowListeners.message({ data: { type: 'render', text, path: 'a.log', offset: 0, position: 0, reveal: true, version: 4 } });
+  assert.equal(messages.filter(message => message.type === 'position').length, 0);
   const click = (target, x) => elements.app.listeners.click({ button: 0, target, clientX: x });
   const first = elements.content.textContent;
   assert.equal(timers, 0);
@@ -109,6 +131,7 @@ test('hides outside the text, reveals before paging, and routes sidebar actions'
   assert.equal(elements.content.textContent, first);
   click(elements.reader, 900);
   assert.notEqual(elements.content.textContent, first);
+  assert.equal(messages.filter(message => message.type === 'position').length, 1);
   click(elements.reader, 100);
   assert.equal(elements.content.textContent, first);
 
@@ -119,6 +142,9 @@ test('hides outside the text, reveals before paging, and routes sidebar actions'
   assert.equal(elements.bookmarksPanel.hidden, false);
   assert.equal(elements.searchPanel.hidden, true);
   assert.equal(elements.fontPanel.hidden, true);
+  assert.equal(elements.addBookmark.hidden, false);
+  elements.addBookmark.listeners.click();
+  assert.equal(messages.at(-1).type, 'addBookmark');
   const jump = elements.bookmarksList.children[0].children[0];
   jump.listeners.mouseenter();
   const request = messages.at(-1);
@@ -132,6 +158,31 @@ test('hides outside the text, reveals before paging, and routes sidebar actions'
   elements.closePanel.listeners.click();
   assert.equal(elements.sidebar.hidden, true);
   assert.equal(elements.preview.hidden, true);
+  windowListeners.message({ data: { type: 'panel', mode: 'chapters' } });
+  assert.equal(elements.chaptersPanel.hidden, false);
+  assert.equal(elements.addBookmark.hidden, true);
+  windowListeners.message({ data: { type: 'chapterState', file: 'a.log', rule: { mode: 'chapter' } } });
+  windowListeners.message({ data: { type: 'chapterResults', items: [{ id: 0, title: 'Chapter' }] } });
+  assert.equal(elements.chapterResults.children[0].textContent, 'Chapter');
+  elements.chapterResults.children[0].listeners.click();
+  assert.equal(messages.at(-1).type, 'gotoChapter');
+  elements.chapterRule.value = 'custom';
+  elements.chapterRule.listeners.change();
+  assert.equal(elements.chapterPattern.hidden, false);
+  elements.chapterPattern.value = '^Chapter';
+  elements.chapterForm.listeners.submit({ preventDefault() {} });
+  assert.equal(messages.at(-1).rule.pattern, '^Chapter');
+  elements.chapterRule.value = 'customText';
+  elements.chapterRule.listeners.change();
+  assert.equal(elements.chapterPattern.hidden, false);
+  assert.equal(elements.chapterPattern.placeholder, 'Example: *.第*次 ***');
+  assert.equal(elements.chapterPattern.ariaLabel, 'Text pattern');
+  elements.chapterPattern.value = '*.第*次 ***';
+  elements.chapterForm.listeners.submit({ preventDefault() {} });
+  assert.equal(messages.at(-1).rule.mode, 'customText');
+  assert.equal(messages.at(-1).rule.pattern, '*.第*次 ***');
+  windowListeners.message({ data: { type: 'chapterInvalid' } });
+  assert.equal(elements.chapterStatus.textContent, 'Invalid');
 
   windowListeners.message({ data: { type: 'panel', mode: 'search' } });
   assert.equal(elements.sidebar.hidden, false);
@@ -184,8 +235,73 @@ test('hides outside the text, reveals before paging, and routes sidebar actions'
     type: 'font', fontSize: 20, fontFamily: 'Consolas',
     fontOptions: { sizes: [13, 20], families: ['Microsoft YaHei', 'Consolas'] }
   } });
+  assert.equal(messages.filter(message => message.type === 'position').length, 2);
   assert.equal(elements.fake.style.fontSize, elements.content.style.fontSize);
   assert.equal(elements.fake.style.fontFamily, elements.content.style.fontFamily);
+  resize();
+  assert.equal(messages.filter(message => message.type === 'position').length, 2);
+  assert.equal(windowListeners.pagehide, undefined);
+  windowListeners.message({ data: { type: 'render', text, path: 'a.log', offset: 100, position: 0, active: true, reveal: true, version: 5 } });
+  assert.equal(messages.filter(message => message.type === 'position').length, 3);
+  assert.equal(messages.filter(message => message.type === 'position').at(-1).offset, 100);
+  const pointer = (target, x, y = 0) => ({ button: 0, isPrimary: true, pointerId: 1, target, clientX: x, clientY: y });
+  const beforeClick = elements.content.textContent;
+  selection.isCollapsed = false;
+  selection.anchorNode = elements.content;
+  elements.app.listeners.pointerdown(pointer(elements.content, 900));
+  windowListeners.pointermove(pointer(elements.content, 908));
+  windowListeners.pointerup(pointer(elements.content, 908));
+  click(elements.content, 908);
+  assert.notEqual(elements.content.textContent, beforeClick);
+  assert.equal(selection.clears, 1);
+  const afterClick = elements.content.textContent;
+  selection.isCollapsed = false;
+  elements.app.listeners.pointerdown(pointer(elements.content, 900));
+  windowListeners.pointermove(pointer(elements.content, 909));
+  windowListeners.pointerup(pointer(elements.content, 909));
+  click(elements.content, 909);
+  assert.equal(elements.content.textContent, afterClick);
+  assert.equal(selection.isCollapsed, false);
+  assert.equal(selection.clears, 1);
+  elements.app.listeners.pointerdown(pointer(elements.content, 900));
+  windowListeners.pointermove(pointer(elements.content, 920));
+  windowListeners.pointermove(pointer(elements.content, 901));
+  windowListeners.pointerup(pointer(elements.content, 901));
+  click(elements.content, 901);
+  assert.equal(elements.content.textContent, afterClick);
+  elements.app.listeners.pointerdown(pointer(elements.content, 900));
+  windowListeners.pointerup(pointer(elements.stage, 905));
+  click(elements.stage, 905);
+  assert.equal(elements.reader.classList.idle, false);
   windowListeners.message({ data: { type: 'hideContent' } });
   assert.equal(elements.reader.classList.idle, true);
+  const savedPositions = () => messages.filter(message => message.type === 'position');
+  const beforeReveal = savedPositions().length;
+  assert.equal(keydown('h'), true);
+  assert.equal(elements.reader.classList.idle, false);
+  assert.equal(savedPositions().length, beforeReveal);
+  const previous = savedPositions().at(-1).position;
+  assert.equal(keydown('d'), true);
+  assert.ok(savedPositions().at(-1).position > previous);
+  assert.equal(keydown('A'), true);
+  assert.equal(savedPositions().at(-1).position, previous);
+  assert.equal(keydown('H'), true);
+  assert.equal(elements.reader.classList.idle, true);
+  assert.equal(keydown('h', { repeat: true }), true);
+  assert.equal(elements.reader.classList.idle, true);
+  assert.equal(keydown('d'), true);
+  assert.equal(elements.reader.classList.idle, false);
+  assert.equal(savedPositions().at(-1).position, previous);
+  assert.equal(keydown('d', { ctrlKey: true }), false);
+  assert.equal(keydown('a', { metaKey: true }), false);
+  assert.equal(keydown('h', { altKey: true }), false);
+  assert.equal(keydown('h', { shiftKey: true }), false);
+  assert.equal(keydown('h', { isComposing: true }), false);
+  assert.equal(elements.reader.classList.idle, false);
+  assert.equal(keydown('ArrowRight'), true);
+  assert.ok(savedPositions().at(-1).position > previous);
+  assert.equal(keydown('ArrowLeft'), true);
+  assert.equal(savedPositions().at(-1).position, previous);
+  assert.equal(elements.searchInput.listeners.keydown, undefined);
+  assert.equal(elements.app.listeners.keydown, undefined);
 });

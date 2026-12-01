@@ -10,6 +10,7 @@ const { readPage } = require('../src/pages');
 const { commonFontFamilies } = require('../src/fonts');
 const { createEncryptedFile } = require('../src/encrypted-file');
 const { UnlockSession } = require('../src/unlock-session');
+const { SyncState } = require('../src/sync-state');
 const crypto = require('node:crypto');
 
 function loadReader(vscode) {
@@ -33,6 +34,406 @@ function loadReader(vscode) {
     Module._load = load;
   }
 }
+
+test('follows shared state on focus and restores each file without stale writes', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'logveil-reader-sync-'));
+  const firstFile = path.join(dir, 'a.log');
+  const secondFile = path.join(dir, 'b.log');
+  await fs.writeFile(firstFile, 'abcdefghij\n'.repeat(220));
+  await fs.writeFile(secondFile, 'another file');
+  const secretsMap = new Map();
+  const secrets = {
+    async get(key) { return secretsMap.get(key); },
+    async store(key, value) { secretsMap.set(key, value); }
+  };
+  const firstStore = new SyncState(secrets, path.join(dir, 'state'), {});
+  const secondStore = new SyncState(secrets, path.join(dir, 'state'), {});
+  const errors = [];
+  const Reader = loadReader({
+    l10n: { t: value => value },
+    window: { showErrorMessage: message => errors.push(message), showInformationMessage() {}, showWarningMessage() {} }
+  });
+  const context = { globalState: { get: (_, fallback) => fallback, update: async () => {} } };
+  const first = new Reader(context, null, firstStore);
+  const second = new Reader(context, null, secondStore);
+  const firstMessages = [];
+  const secondMessages = [];
+  first.view = { webview: { postMessage: message => firstMessages.push(message) } };
+  second.view = { webview: { postMessage: message => secondMessages.push(message) } };
+  t.after(async () => {
+    first.dispose(); second.dispose(); firstStore.dispose(); secondStore.dispose();
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  await first.receive({ type: 'ready' });
+  await first.openFile(firstFile);
+  await second.receive({ type: 'ready' });
+  let firstRender = firstMessages.filter(message => message.type === 'render').at(-1);
+  await first.receive({ type: 'position', file: firstFile, offset: firstRender.offset, position: 11, version: firstRender.version });
+  await first.receive({ type: 'bookmark', file: firstFile, offset: firstRender.offset, position: 11, version: firstRender.version });
+  await first.receive({ type: 'fontSize', size: 20 });
+  assert.equal(second.fileState().position, 0);
+  await second.synchronize();
+  assert.equal(second.fileState().position, 11);
+  assert.equal(second.fileState().bookmarks.length, 1);
+  assert.equal(second.state.fontSize, 20);
+  await second.receive({ type: 'position', file: firstFile, offset: 0, position: 3, version: second.renderVersion });
+  await first.openFile(secondFile);
+  await first.openFile(firstFile);
+  firstRender = firstMessages.filter(message => message.type === 'render').at(-1);
+  assert.equal(firstRender.position, 3);
+  const staleVersion = first.renderVersion;
+  await first.synchronize();
+  await first.receive({ type: 'position', file: firstFile, offset: 0, position: 19, version: staleVersion });
+  assert.equal((await firstStore.read()).state.files[firstFile].encodings['utf-8'].position, 3);
+  const sharedBookmark = first.fileState().bookmarks[0].id;
+  await first.receive({ type: 'removeBookmark', file: firstFile, id: sharedBookmark });
+  await second.synchronize();
+  assert.equal(second.fileState().bookmarks.length, 0);
+  await second.receive({ type: 'encoding', file: firstFile, mode: 'gb18030' });
+  await second.receive({ type: 'position', file: firstFile, offset: 0, position: 7, version: second.renderVersion });
+  await first.synchronize();
+  assert.equal(first.index.encoding, 'gb18030');
+  assert.equal(first.fileState().position, 7);
+  await first.receive({ type: 'encoding', file: firstFile, mode: 'utf-8' });
+  assert.equal(first.fileState().position, 3);
+  assert.deepEqual(errors, []);
+});
+
+test('reopens a changed file and switches away from a removed file with synchronization enabled', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'logveil-reader-changed-reopen-'));
+  const first = path.join(dir, 'first.log');
+  const second = path.join(dir, 'second.log');
+  await fs.writeFile(first, 'first');
+  await fs.writeFile(second, 'second');
+  const values = new Map();
+  const secrets = { async get(key) { return values.get(key); }, async store(key, value) { values.set(key, value); } };
+  const store = new SyncState(secrets, path.join(dir, 'state'), {});
+  const warnings = [];
+  const Reader = loadReader({
+    l10n: { t: value => value },
+    window: { showWarningMessage: message => warnings.push(message), showInformationMessage() {} }
+  });
+  const reader = new Reader({ globalState: { get: (_, fallback) => fallback, update: async () => {} } }, null, store);
+  const messages = [];
+  reader.view = { webview: { postMessage: message => messages.push(message) } };
+  t.after(async () => { reader.dispose(); store.dispose(); await fs.rm(dir, { recursive: true, force: true }); });
+  await reader.receive({ type: 'ready' });
+  await reader.openFile(first);
+  await reader.receive({ type: 'position', file: first, offset: 0, position: 2, version: reader.renderVersion });
+  await assert.rejects(reader.openFile(path.join(dir, 'missing.log')), error => error.code === 'ENOENT');
+  assert.equal(reader.state.lastFile, first);
+  const showPage = reader.showPage.bind(reader);
+  reader.showPage = async () => { throw new Error('unexpected refresh error'); };
+  await assert.rejects(reader.openFile(second), /unexpected refresh error/);
+  assert.equal(reader.state.lastFile, first);
+  reader.showPage = showPage;
+  await fs.appendFile(first, ' changed');
+  await reader.openFile(first);
+  assert.equal(messages.filter(message => message.type === 'render').at(-1).text, 'first changed');
+  assert.equal(reader.fileState().position, 2);
+  let changeDuringRefresh = true;
+  reader.showPage = async (...args) => {
+    if (changeDuringRefresh) {
+      changeDuringRefresh = false;
+      await fs.appendFile(first, ' again');
+    }
+    return showPage(...args);
+  };
+  await reader.openFile(second);
+  assert.equal(reader.state.lastFile, second);
+  await reader.openFile(first);
+  await fs.unlink(first);
+  await reader.openFile(second);
+  assert.equal(reader.state.lastFile, second);
+  assert.equal((await store.read()).state.lastFile, second);
+  assert.equal(warnings.length, 3);
+});
+
+test('resumes a selected file when the current file changes during synchronization failure', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'logveil-reader-changed-retry-'));
+  const first = path.join(dir, 'first.log');
+  const second = path.join(dir, 'second.log');
+  await fs.writeFile(first, 'first');
+  await fs.writeFile(second, 'second');
+  const values = new Map();
+  const secrets = { async get(key) { return values.get(key); }, async store(key, value) { values.set(key, value); } };
+  const store = new SyncState(secrets, path.join(dir, 'state'), {});
+  const Reader = loadReader({
+    l10n: { t: value => value },
+    window: { showErrorMessage() { return Promise.resolve(); }, showWarningMessage() {}, showInformationMessage() {} }
+  });
+  const reader = new Reader({ globalState: { get: (_, fallback) => fallback, update: async () => {} } }, null, store);
+  reader.view = { webview: { postMessage() {} } };
+  t.after(async () => { reader.dispose(); store.dispose(); await fs.rm(dir, { recursive: true, force: true }); });
+  await reader.receive({ type: 'ready' });
+  await reader.openFile(first);
+  const request = store.request.bind(store);
+  let unavailable = true;
+  store.request = async body => {
+    if (unavailable && body.type === 'read') throw new Error('temporarily unavailable');
+    return request(body);
+  };
+  await reader.enqueue(() => reader.openFile(second));
+  await fs.appendFile(first, ' changed');
+  reader.webviewInitialized = false;
+  unavailable = false;
+  await reader.enqueue(() => reader.retrySynchronization());
+  assert.equal(reader.state.lastFile, second);
+  assert.equal((await store.read()).state.lastFile, second);
+  assert.equal(reader.syncFailed, false);
+});
+
+test('resumes file open and encoding selection after synchronization read failures', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'logveil-reader-open-recover-'));
+  const firstFile = path.join(dir, 'first.log');
+  const file = path.join(dir, 'selected.log');
+  await fs.writeFile(firstFile, 'first');
+  await fs.writeFile(file, 'sample text');
+  const values = new Map();
+  const secrets = { async get(key) { return values.get(key); }, async store(key, value) { values.set(key, value); } };
+  const store = new SyncState(secrets, path.join(dir, 'state'), {});
+  const Reader = loadReader({
+    l10n: { t: value => value },
+    window: { showErrorMessage() { return Promise.resolve(); }, showWarningMessage() {}, showInformationMessage() {} }
+  });
+  const reader = new Reader({ globalState: { get: (_, fallback) => fallback, update: async () => {} } }, null, store);
+  const messages = [];
+  reader.view = { webview: { postMessage: message => messages.push(message) } };
+  t.after(async () => { reader.dispose(); store.dispose(); await fs.rm(dir, { recursive: true, force: true }); });
+  await reader.receive({ type: 'ready' });
+  const request = store.request.bind(store);
+  let unavailable = true;
+  store.request = async body => {
+    if (unavailable && body.type === 'read') throw new Error('temporarily unavailable');
+    return request(body);
+  };
+  await reader.enqueue(() => reader.openFile(firstFile));
+  await reader.enqueue(() => reader.openFile(file));
+  await reader.enqueue(() => reader.retrySynchronization());
+  assert.equal(reader.syncFailed, true);
+  unavailable = false;
+  await reader.enqueue(() => reader.retrySynchronization());
+  assert.equal(reader.syncFailed, false);
+  assert.equal(reader.state.lastFile, file);
+  assert.equal(messages.filter(message => message.type === 'render').at(-1).path, file);
+  assert.equal((await store.read()).state.lastFile, file);
+
+  unavailable = true;
+  await reader.enqueue(() => reader.receive({ type: 'encoding', file, mode: 'gb18030' }));
+  assert.equal(reader.syncFailed, true);
+  unavailable = false;
+  await reader.enqueue(() => reader.retrySynchronization());
+  assert.equal(reader.syncFailed, false);
+  assert.equal(reader.index.encoding, 'gb18030');
+  assert.equal((await store.read()).state.files[file].encodingMode, 'gb18030');
+});
+
+test('retries a failed file open from the notification and resumes reading', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'logveil-reader-recover-'));
+  const firstFile = path.join(dir, 'first.log');
+  const secondFile = path.join(dir, 'second.log');
+  await fs.writeFile(firstFile, 'first');
+  await fs.writeFile(secondFile, 'second');
+  const values = new Map();
+  const secrets = { async get(key) { return values.get(key); }, async store(key, value) { values.set(key, value); } };
+  const store = new SyncState(secrets, path.join(dir, 'state'), {});
+  const notifications = [];
+  let chooseRetry;
+  const Reader = loadReader({
+    l10n: { t: (value, ...args) => value.replace(/\{(\d+)\}/g, (_, index) => args[index]) },
+    window: {
+      showErrorMessage(message, action) {
+        notifications.push({ message, action });
+        return new Promise(resolve => { chooseRetry = resolve; });
+      },
+      showWarningMessage() {}, showInformationMessage() {}
+    }
+  });
+  const reader = new Reader({ globalState: { get: (_, fallback) => fallback, update: async () => {} } }, null, store);
+  const messages = [];
+  reader.view = { webview: { postMessage: message => messages.push(message) } };
+  t.after(async () => { reader.dispose(); store.dispose(); await fs.rm(dir, { recursive: true, force: true }); });
+  await reader.receive({ type: 'ready' });
+  await reader.openFile(firstFile);
+  const request = store.request.bind(store);
+  let unavailable = true;
+  store.request = async body => {
+    if (unavailable && body.type === 'apply' && body.operation.type === 'encoding' && body.operation.file === secondFile) {
+      throw new Error('disk unavailable');
+    }
+    return request(body);
+  };
+  await reader.enqueue(() => reader.openFile(secondFile));
+  assert.equal(reader.syncFailed, true);
+  assert.match(notifications[0].message, /disk unavailable/);
+  assert.equal(notifications[0].action, 'Retry');
+  assert.equal(messages.filter(message => message.type === 'synchronizing').at(-1).busy, true);
+  unavailable = false;
+  chooseRetry('Retry');
+  await Promise.resolve();
+  await reader.queue;
+  const shared = await store.read();
+  assert.equal(shared.state.lastFile, secondFile);
+  assert.equal(reader.syncFailed, false);
+  assert.equal(messages.filter(message => message.type === 'render').at(-1).path, secondFile);
+  assert.equal(messages.filter(message => message.type === 'synchronizing').at(-1).busy, false);
+  await reader.receive({ type: 'position', file: secondFile, offset: 0, position: 2, version: reader.renderVersion });
+  assert.equal((await store.read()).state.files[secondFile].encodings['utf-8'].position, 2);
+});
+
+test('initializes the webview after a synchronization failure on startup', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'logveil-reader-start-recover-'));
+  const values = new Map();
+  const secrets = { async get(key) { return values.get(key); }, async store(key, value) { values.set(key, value); } };
+  const store = new SyncState(secrets, dir, { fontSize: 20 });
+  const Reader = loadReader({
+    l10n: { t: value => value },
+    window: { showErrorMessage() { return Promise.resolve(); }, showWarningMessage() {}, showInformationMessage() {} }
+  });
+  const reader = new Reader({ globalState: { get: (_, fallback) => fallback, update: async () => {} } }, null, store);
+  const messages = [];
+  reader.view = { webview: { postMessage: message => messages.push(message) } };
+  t.after(async () => { reader.dispose(); store.dispose(); await fs.rm(dir, { recursive: true, force: true }); });
+  const request = store.request.bind(store);
+  let unavailable = true;
+  store.request = async body => {
+    if (unavailable && body.type === 'read') throw new Error('temporarily unavailable');
+    return request(body);
+  };
+  await reader.enqueue(() => reader.receive({ type: 'ready' }));
+  assert.equal(reader.webviewInitialized, false);
+  unavailable = false;
+  await reader.enqueue(() => reader.retrySynchronization());
+  assert.equal(reader.webviewInitialized, true);
+  assert.equal(reader.syncFailed, false);
+  assert.equal(messages.find(message => message.type === 'init').fontSize, 20);
+  assert.equal(messages.filter(message => message.type === 'synchronizing').at(-1).busy, false);
+});
+
+test('refreshes font controls when a failed font change is recovered on focus', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'logveil-reader-font-recover-'));
+  const values = new Map();
+  const secrets = { async get(key) { return values.get(key); }, async store(key, value) { values.set(key, value); } };
+  const store = new SyncState(secrets, dir, {});
+  const Reader = loadReader({
+    l10n: { t: value => value },
+    window: { showErrorMessage() { return Promise.resolve(); }, showWarningMessage() {}, showInformationMessage() {} }
+  });
+  const reader = new Reader({ globalState: { get: (_, fallback) => fallback, update: async () => {} } }, null, store);
+  const messages = [];
+  reader.view = { webview: { postMessage: message => messages.push(message) } };
+  t.after(async () => { reader.dispose(); store.dispose(); await fs.rm(dir, { recursive: true, force: true }); });
+  await reader.receive({ type: 'ready' });
+  const request = store.request.bind(store);
+  let unavailable = true;
+  store.request = async body => {
+    if (unavailable && body.type === 'apply') throw new Error('temporarily unavailable');
+    return request(body);
+  };
+  await reader.enqueue(() => reader.receive({ type: 'fontSize', size: 20 }));
+  assert.equal(messages.some(message => message.type === 'font'), false);
+  unavailable = false;
+  await reader.enqueue(() => reader.retrySynchronization());
+  assert.equal(messages.filter(message => message.type === 'font').at(-1).fontSize, 20);
+  assert.equal((await store.read()).state.fontSize, 20);
+});
+
+test('stores section rules per file, synchronizes them and jumps to matching text', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'logveil-sections-reader-'));
+  const firstFile = path.join(dir, 'a.log');
+  const secondFile = path.join(dir, 'b.log');
+  await fs.writeFile(firstFile, 'intro\n第1章 one\nbody\n3. 第3章 three\n');
+  await fs.writeFile(secondFile, '# second\n');
+  const values = new Map();
+  const secrets = { async get(key) { return values.get(key); }, async store(key, value) { values.set(key, value); } };
+  const firstStore = new SyncState(secrets, path.join(dir, 'state'), {});
+  const secondStore = new SyncState(secrets, path.join(dir, 'state'), {});
+  const messages = [];
+  const Reader = loadReader({
+    l10n: { t: value => value },
+    window: { showErrorMessage() {}, showWarningMessage() {}, showInformationMessage() {} }
+  });
+  const context = { globalState: { get: (_, fallback) => fallback, update: async () => {} } };
+  const first = new Reader(context, null, firstStore);
+  const second = new Reader(context, null, secondStore);
+  first.view = { webview: { postMessage: message => messages.push(message) } };
+  second.view = { webview: { postMessage() {} } };
+  t.after(async () => {
+    first.dispose(); second.dispose(); firstStore.dispose(); secondStore.dispose();
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  await first.receive({ type: 'ready' });
+  await first.openFile(firstFile);
+  await second.receive({ type: 'ready' });
+  await first.receive({ type: 'chapterRule', file: firstFile, rule: { mode: 'custom', pattern: '^3\\.' } });
+  await first.chapterSession.scan.promise;
+  assert.equal(first.chapterSession.results.length, 1);
+  const origin = { file: firstFile, offset: 0, position: 0, version: first.renderVersion };
+  await first.receive({ type: 'gotoChapter', file: firstFile, id: 0, origin });
+  assert.equal(messages.filter(message => message.type === 'render').at(-1).position, 19);
+  await first.receive({ type: 'chapterRule', file: firstFile, rule: { mode: 'custom', pattern: '[' } });
+  assert.equal(messages.at(-1).type, 'chapterInvalid');
+  assert.equal(first.fileState().chapterRule.pattern, '^3\\.');
+  await second.synchronize();
+  assert.equal(second.fileState().chapterRule.pattern, '^3\\.');
+  await first.openFile(secondFile);
+  await first.receive({ type: 'chapterRule', file: secondFile, rule: { mode: 'markdown' } });
+  await first.openFile(firstFile);
+  assert.equal(first.fileState().chapterRule.pattern, '^3\\.');
+  await first.chapterSession.scan.promise;
+  await first.receive({ type: 'chapterRule', file: firstFile, rule: { mode: 'customText', pattern: '*. *第*章 *' } });
+  await first.chapterSession.scan.promise;
+  assert.equal(first.chapterSession.results[0].title, '3. 第3章 three');
+  await second.synchronize();
+  assert.deepEqual(second.fileState().chapterRule, { mode: 'customText', pattern: '*. *第*章 *' });
+  await first.openFile(secondFile);
+  await first.openFile(firstFile);
+  assert.deepEqual(first.fileState().chapterRule, { mode: 'customText', pattern: '*. *第*章 *' });
+  await first.chapterSession.scan.promise;
+});
+
+test('shares encrypted-file progress without repeating an active session unlock', { skip: process.platform !== 'win32' }, async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'logveil-encrypted-sync-'));
+  const plain = path.join(dir, 'a.log');
+  await fs.writeFile(plain, 'abcdefghij\n'.repeat(20));
+  const encrypted = await createEncryptedFile(plain, 'correct horse');
+  const values = new Map();
+  const secrets = {
+    async get(key) { return values.get(key); },
+    async store(key, value) { values.set(key, value); },
+    async delete(key) { values.delete(key); }
+  };
+  const firstUnlock = new UnlockSession(secrets, dir);
+  const secondUnlock = new UnlockSession(secrets, dir);
+  const firstStore = new SyncState(secrets, path.join(dir, 'state'), {});
+  const secondStore = new SyncState(secrets, path.join(dir, 'state'), {});
+  let prompts = 0;
+  const Reader = loadReader({
+    l10n: { t: value => value },
+    window: { async showInputBox() { prompts++; return 'correct horse'; }, showWarningMessage() {},
+      showErrorMessage() {}, showInformationMessage() {} }
+  });
+  const context = { globalState: { get: (_, fallback) => fallback, update: async () => {} } };
+  const first = new Reader(context, firstUnlock, firstStore);
+  const second = new Reader(context, secondUnlock, secondStore);
+  first.view = { webview: { postMessage() {} } };
+  second.view = { webview: { postMessage() {} } };
+  t.after(async () => {
+    first.dispose(); second.dispose(); firstUnlock.dispose(); secondUnlock.dispose(); firstStore.dispose(); secondStore.dispose();
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  await firstUnlock.start();
+  await secondUnlock.start();
+  await first.receive({ type: 'ready' });
+  await first.openFile(encrypted.path);
+  await first.receive({ type: 'position', file: encrypted.path, offset: 0, position: 11, version: first.renderVersion });
+  await second.receive({ type: 'ready' });
+  assert.equal(prompts, 1);
+  assert.equal(second.fileState().position, 11);
+  await second.receive({ type: 'position', file: encrypted.path, offset: 0, position: 2, version: second.renderVersion });
+  await first.synchronize();
+  assert.equal(first.fileState().position, 2);
+});
 
 test('warns once when the current file changes and stops watching old files', async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'logveil-watch-'));

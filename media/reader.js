@@ -15,12 +15,30 @@ app.innerHTML = `
   <aside id="sidebar" hidden>
     <div class="panel-header">
       <span id="panelTitle"></span>
+      <button id="addBookmark" type="button" hidden>+</button>
       <button id="closePanel" type="button">×</button>
     </div>
     <div id="bookmarksPanel" class="side-panel">
       <button id="bookmarkBack" class="back" type="button" disabled></button>
       <div id="bookmarksList"></div>
       <div id="bookmarksEmpty" class="hint"></div>
+    </div>
+    <div id="chaptersPanel" class="side-panel" hidden>
+      <button id="chapterBack" class="back" type="button" disabled></button>
+      <form id="chapterForm">
+        <label><span id="chapterRuleLabel"></span><select id="chapterRule">
+          <option id="chapterChinese" value="chapter"></option>
+          <option id="chapterNumberedChinese" value="numberedChapter"></option>
+          <option id="chapterMarkdown" value="markdown"></option>
+          <option id="chapterNumbered" value="numbered"></option>
+          <option id="chapterCustomText" value="customText"></option>
+          <option id="chapterCustom" value="custom"></option>
+        </select></label>
+        <input id="chapterPattern" type="text" hidden>
+        <button id="chapterApply" type="submit"></button>
+      </form>
+      <div id="chapterStatus" class="hint" aria-live="polite"></div>
+      <div id="chapterResults"></div>
     </div>
     <div id="searchPanel" class="side-panel" hidden>
       <button id="searchBack" class="back" type="button" disabled></button>
@@ -87,6 +105,11 @@ let previewRequest = 0;
 let searchId = 0;
 let searchCount = 0;
 let renderVersion = 0;
+let synchronizing = false;
+let chapterFile = null;
+let chapterCount = 0;
+let pointerGesture = null;
+const clickTolerance = 8;
 
 function currentPosition() {
   return hasFile && !pagePending && pages[pageIndex]
@@ -218,13 +241,13 @@ function prepareSize() {
   return size;
 }
 
-function showPage(start, end) {
+function showPage(start, end, active = false) {
   pendingLayout = null;
   pages[pageIndex] = { start, end };
   content.textContent = text.slice(start, end);
   $('empty').hidden = true;
   tooSmallReported = false;
-  savePosition();
+  if (active) savePosition();
 }
 
 function reportTooSmall() {
@@ -237,15 +260,15 @@ function reportTooSmall() {
   }
 }
 
-function layoutAt(position, fromEnd = false) {
-  pendingLayout = { position, fromEnd };
+function layoutAt(position, fromEnd = false, active = false) {
+  pendingLayout = { position, fromEnd, active };
   const size = prepareSize();
   if (!size) {
     if (reader.clientWidth > 0 && reader.clientHeight > 0) reportTooSmall();
     return;
   }
   if (!text.length) {
-    showPage(0, 0);
+    showPage(0, 0, active);
     return;
   }
   let startIndex = boundaryIndex(position);
@@ -253,26 +276,27 @@ function layoutAt(position, fromEnd = false) {
     const endIndex = boundaries.length - 1;
     startIndex = backwardStart(endIndex, size);
     if (startIndex === endIndex) return reportTooSmall();
-    showPage(boundaries[startIndex], text.length);
+    showPage(boundaries[startIndex], text.length, active);
     return;
   }
   if (startIndex === boundaries.length - 1) startIndex--;
   const endIndex = forwardEnd(startIndex, size);
   if (endIndex === startIndex) return reportTooSmall();
-  showPage(boundaries[startIndex], boundaries[endIndex]);
+  showPage(boundaries[startIndex], boundaries[endIndex], active);
 }
 
 function relayout() {
   if (!hasFile) return;
   const position = pendingLayout ? pendingLayout.position : pages[pageIndex] ? pages[pageIndex].start : 0;
   const fromEnd = pendingLayout ? pendingLayout.fromEnd : false;
+  const active = pendingLayout ? pendingLayout.active : false;
   pages = [{ start: position, end: position }];
   pageIndex = 0;
-  layoutAt(position, fromEnd);
+  layoutAt(position, fromEnd, active);
 }
 
 function turnPage(delta) {
-  if (!hasFile) return;
+  if (!hasFile || synchronizing) return;
   if (contentHidden) {
     reveal();
     return;
@@ -284,28 +308,28 @@ function turnPage(delta) {
   if (delta > 0 && current.end < text.length) {
     if (pages[pageIndex + 1] && pages[pageIndex + 1].start === current.end) {
       pageIndex++;
-      showPage(pages[pageIndex].start, pages[pageIndex].end);
+      showPage(pages[pageIndex].start, pages[pageIndex].end, true);
     } else {
       const endIndex = forwardEnd(boundaryIndex(current.end), size);
       if (boundaries[endIndex] === current.end) return reportTooSmall();
       pages.splice(pageIndex + 1);
       pageIndex++;
-      showPage(current.end, boundaries[endIndex]);
+      showPage(current.end, boundaries[endIndex], true);
     }
   } else if (delta < 0 && current.start > 0) {
     if (pageIndex > 0 && pages[pageIndex - 1].end === current.start) {
       pageIndex--;
-      showPage(pages[pageIndex].start, pages[pageIndex].end);
+      showPage(pages[pageIndex].start, pages[pageIndex].end, true);
     } else {
       const startIndex = backwardStart(boundaryIndex(current.start), size);
       if (boundaries[startIndex] === current.start) return reportTooSmall();
       pages.unshift({ start: boundaries[startIndex], end: current.start });
       pageIndex = 0;
-      showPage(pages[0].start, pages[0].end);
+      showPage(pages[0].start, pages[0].end, true);
     }
   } else {
     pagePending = true;
-    vscode.postMessage({ type: 'page', file: currentFile, offset: currentOffset, delta });
+    vscode.postMessage({ type: 'page', file: currentFile, offset: currentOffset, delta, version: renderVersion });
   }
 }
 
@@ -318,10 +342,19 @@ function showPanel(mode) {
   $('sidebar').hidden = false;
   hidePreview();
   $('panelTitle').textContent = labels[mode];
+  $('addBookmark').hidden = mode !== 'bookmarks';
   $('bookmarksPanel').hidden = mode !== 'bookmarks';
+  $('chaptersPanel').hidden = mode !== 'chapters';
   $('searchPanel').hidden = !search;
   $('fontPanel').hidden = mode !== 'fontSettings';
   if (search) $('searchInput').focus();
+}
+
+function updateChapterPatternInput() {
+  const mode = $('chapterRule').value;
+  $('chapterPattern').hidden = mode !== 'custom' && mode !== 'customText';
+  $('chapterPattern').placeholder = mode === 'customText' ? labels.chapterTextExample : labels.chapterPattern;
+  $('chapterPattern').ariaLabel = mode === 'customText' ? labels.chapterTextPattern : labels.chapterPattern;
 }
 
 function hidePreview() {
@@ -340,7 +373,7 @@ function renderBookmarks(message) {
     row.className = 'bookmark-row';
     const jump = document.createElement('button');
     jump.className = 'side-item';
-    jump.textContent = format(labels.bookmark, bookmark.id + 1);
+    jump.textContent = format(labels.bookmark, bookmark.number || bookmark.id + 1);
     jump.setAttribute('aria-describedby', 'preview');
     jump.addEventListener('click', () => vscode.postMessage({
       type: 'gotoBookmark', file: bookmarkFile, id: bookmark.id, origin: currentPosition()
@@ -410,6 +443,14 @@ window.addEventListener('message', event => {
     $('encodingLabel').textContent = labels.encoding;
     $('encodingAuto').textContent = labels.autoEncoding;
     $('bookmarkBack').textContent = $('searchBack').textContent = labels.back;
+    $('chapterBack').textContent = labels.back;
+    $('addBookmark').title = $('addBookmark').ariaLabel = labels.addBookmark;
+    $('chapterRuleLabel').textContent = labels.chapterRule;
+    for (const id of ['chapterChinese', 'chapterNumberedChinese', 'chapterMarkdown', 'chapterNumbered', 'chapterCustomText', 'chapterCustom', 'chapterApply']) {
+      $(id).textContent = labels[id];
+    }
+    $('chapterPattern').placeholder = labels.chapterPattern;
+    $('chapterPattern').ariaLabel = labels.chapterPattern;
     $('closePanel').title = $('closePanel').ariaLabel = labels.closePanel;
     $('bookmarksEmpty').textContent = labels.noBookmarks;
     $('searchInput').placeholder = labels.searchPlaceholder;
@@ -423,6 +464,11 @@ window.addEventListener('message', event => {
   } else if (message.type === 'busy') {
     $('loading').textContent = message.phase === 'encrypt' ? labels.encrypting : labels.loading;
     $('loading').hidden = !message.busy;
+  } else if (message.type === 'synchronizing') {
+    synchronizing = message.busy;
+    $('fontSize').disabled = synchronizing;
+    $('fontFamily').disabled = synchronizing;
+    $('encoding').disabled = synchronizing || !hasFile;
   } else if (message.type === 'font') {
     setFont(message.fontSize, message.fontFamily);
     updateFontControls(message);
@@ -430,7 +476,7 @@ window.addEventListener('message', event => {
   } else if (message.type === 'fontOptions') {
     updateFontControls(message);
   } else if (message.type === 'encodingState') {
-    $('encoding').disabled = !message.file;
+    $('encoding').disabled = synchronizing || !message.file;
     $('encoding').value = message.mode;
     $('encodingDetected').hidden = !message.encoding || message.mode !== 'auto';
     $('encodingDetected').textContent = message.encoding
@@ -448,8 +494,38 @@ window.addEventListener('message', event => {
     showPanel(message.mode);
   } else if (message.type === 'bookmarks') {
     renderBookmarks(message);
+  } else if (message.type === 'chapterState') {
+    chapterFile = message.file;
+    chapterCount = 0;
+    $('chapterResults').replaceChildren();
+    $('chapterRule').value = message.rule.mode;
+    $('chapterPattern').value = message.rule.pattern || '';
+    updateChapterPatternInput();
+    $('chapterStatus').textContent = message.file ? labels.chapterLoading : labels.searchNoFile;
+  } else if (message.type === 'chapterResults') {
+    for (const item of message.items) {
+      const button = document.createElement('button');
+      button.className = 'side-item';
+      button.textContent = item.title;
+      button.title = item.title;
+      button.addEventListener('click', () => vscode.postMessage({
+        type: 'gotoChapter', file: chapterFile, id: item.id, origin: currentPosition()
+      }));
+      $('chapterResults').append(button);
+      chapterCount++;
+    }
+    $('chapterStatus').textContent = format(labels.chapterCount, chapterCount);
+  } else if (message.type === 'chapterDone') {
+    $('chapterStatus').textContent = message.truncated ? labels.chapterLimit
+      : message.count ? format(labels.chapterCount, message.count) : labels.chapterEmpty;
+  } else if (message.type === 'chapterError') {
+    $('chapterStatus').textContent = labels.chapterError;
+  } else if (message.type === 'chapterInvalid') {
+    $('chapterStatus').textContent = labels.chapterInvalid;
+  } else if (message.type === 'chapterNoFile') {
+    $('chapterStatus').textContent = labels.searchNoFile;
   } else if (message.type === 'returnAvailable') {
-    $('bookmarkBack').disabled = $('searchBack').disabled = !message.available;
+    $('bookmarkBack').disabled = $('searchBack').disabled = $('chapterBack').disabled = !message.available;
   } else if (message.type === 'bookmarkPreview') {
     if (hoveredBookmark && hoveredBookmark.id === message.id && hoveredBookmark.request === message.request) {
       $('preview').textContent = message.text.replace(/\s+/g, ' ');
@@ -465,7 +541,8 @@ window.addEventListener('message', event => {
     $('searchStatus').textContent = labels.searchError;
     $('searchMore').hidden = true;
   } else if (message.type === 'captureBookmark' && hasFile && pages[pageIndex]) {
-    vscode.postMessage({ type: 'bookmark', file: currentFile, offset: currentOffset, position: pages[pageIndex].start });
+    vscode.postMessage({ type: 'bookmark', file: currentFile, offset: currentOffset,
+      position: pages[pageIndex].start, version: renderVersion });
   } else if (message.type === 'render') {
     pagePending = false;
     hasFile = true;
@@ -477,24 +554,56 @@ window.addEventListener('message', event => {
     const position = Number.isInteger(message.position) ? message.position : 0;
     pages = [{ start: position, end: position }];
     pageIndex = 0;
-    layoutAt(position, message.scrollToEnd);
+    layoutAt(position, message.scrollToEnd, message.active);
     if (message.reveal) reveal();
     else if (message.hidden) setHidden(true);
   }
 });
 
+app.addEventListener('pointerdown', event => {
+  pointerGesture = event.button === 0 && event.isPrimary && reader.contains(event.target)
+    ? { id: event.pointerId, x: event.clientX, y: event.clientY, dragged: false, releasedInside: false }
+    : null;
+});
+window.addEventListener('pointermove', event => {
+  if (pointerGesture && pointerGesture.id === event.pointerId &&
+    Math.hypot(event.clientX - pointerGesture.x, event.clientY - pointerGesture.y) > clickTolerance) {
+    pointerGesture.dragged = true;
+  }
+});
+window.addEventListener('pointerup', event => {
+  if (!pointerGesture || pointerGesture.id !== event.pointerId) return;
+  if (Math.hypot(event.clientX - pointerGesture.x, event.clientY - pointerGesture.y) > clickTolerance) {
+    pointerGesture.dragged = true;
+  }
+  pointerGesture.releasedInside = reader.contains(event.target);
+});
+window.addEventListener('pointercancel', event => {
+  if (pointerGesture && pointerGesture.id === event.pointerId) pointerGesture = null;
+});
 app.addEventListener('click', event => {
   if (event.button !== 0 || !hasFile) return;
+  const gesture = event.detail === 0 ? null : pointerGesture;
+  pointerGesture = null;
+  if (gesture && (gesture.dragged || !gesture.releasedInside)) return;
   if (!reader.contains(event.target)) {
     setHidden(true);
     return;
   }
-  if (!contentHidden && !window.getSelection().isCollapsed) return;
+  const selection = window.getSelection();
+  if (selection && !selection.isCollapsed &&
+    (content.contains(selection.anchorNode) || content.contains(selection.focusNode))) selection.removeAllRanges();
   const bounds = reader.getBoundingClientRect();
   turnPage(event.clientX < bounds.left + bounds.width / 2 ? -1 : 1);
 });
-for (const id of ['bookmarkBack', 'searchBack']) {
-  $(id).addEventListener('click', () => vscode.postMessage({ type: 'returnToOrigin' }));
+app.addEventListener('click', event => {
+  if (synchronizing) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+}, true);
+for (const id of ['bookmarkBack', 'searchBack', 'chapterBack']) {
+  $(id).addEventListener('click', () => vscode.postMessage({ type: 'returnToOrigin', file: currentFile, version: renderVersion }));
 }
 $('fontSize').addEventListener('change', () => vscode.postMessage({ type: 'fontSize', size: Number($('fontSize').value) }));
 $('fontFamily').addEventListener('change', () => vscode.postMessage({ type: 'fontFamily', family: $('fontFamily').value }));
@@ -505,6 +614,19 @@ $('encoding').addEventListener('change', () => {
 $('closePanel').addEventListener('click', () => {
   hidePreview();
   $('sidebar').hidden = true;
+  vscode.postMessage({ type: 'closePanel' });
+});
+$('addBookmark').addEventListener('click', () => vscode.postMessage({ type: 'addBookmark' }));
+$('chapterRule').addEventListener('change', updateChapterPatternInput);
+$('chapterForm').addEventListener('submit', event => {
+  event.preventDefault();
+  if (!chapterFile) {
+    $('chapterStatus').textContent = labels.searchNoFile;
+    return;
+  }
+  vscode.postMessage({ type: 'chapterRule', file: chapterFile,
+    rule: ['custom', 'customText'].includes($('chapterRule').value)
+      ? { mode: $('chapterRule').value, pattern: $('chapterPattern').value } : { mode: $('chapterRule').value } });
 });
 $('searchInput').addEventListener('input', () => {
   resetSearch();
@@ -521,6 +643,19 @@ $('searchMore').addEventListener('click', () => {
   vscode.postMessage({ type: 'searchMore', id: searchId });
 });
 reader.addEventListener('keydown', event => {
+  if (hasFile && !event.isComposing && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+    const key = event.key.toLowerCase();
+    if (key === 'h') {
+      event.preventDefault();
+      if (!event.repeat) setHidden(!contentHidden);
+      return;
+    }
+    if (key === 'a' || key === 'd') {
+      event.preventDefault();
+      turnPage(key === 'a' ? -1 : 1);
+      return;
+    }
+  }
   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
     event.preventDefault();
     turnPage(event.key === 'ArrowLeft' ? -1 : 1);
@@ -528,6 +663,5 @@ reader.addEventListener('keydown', event => {
 });
 new ResizeObserver(() => relayout()).observe(reader);
 document.fonts.addEventListener('loadingdone', relayout);
-window.addEventListener('blur', () => { if (hasFile) setHidden(true); });
-window.addEventListener('pagehide', savePosition);
+window.addEventListener('blur', () => { pointerGesture = null; if (hasFile) setHidden(true); });
 vscode.postMessage({ type: 'ready' });

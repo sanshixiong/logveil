@@ -21,7 +21,8 @@
       { "command": "personalLogReader.open", "title": "%command.open%", "icon": "$(folder-opened)" },
       { "command": "personalLogReader.encrypt", "title": "%command.encrypt%", "icon": "$(lock)" },
       { "command": "personalLogReader.addBookmark", "title": "%command.addBookmark%", "icon": "$(bookmark)" },
-      { "command": "personalLogReader.bookmarks", "title": "%command.bookmarks%", "icon": "$(list-unordered)" },
+      { "command": "personalLogReader.bookmarks", "title": "%command.bookmarks%", "icon": "$(bookmark)" },
+      { "command": "personalLogReader.chapters", "title": "%command.chapters%", "icon": "$(list-unordered)" },
       { "command": "personalLogReader.search", "title": "%command.search%", "icon": "$(search)" },
       { "command": "personalLogReader.encoding", "title": "%command.encoding%", "icon": "$(symbol-string)" },
       { "command": "personalLogReader.fontSettings", "title": "%command.fontSettings%", "icon": "$(text-size)" },
@@ -31,8 +32,8 @@
     "menus": {
       "view/title": [
         { "command": "personalLogReader.open", "when": "view == personalLogReader.reader", "group": "navigation@1" },
-        { "command": "personalLogReader.addBookmark", "when": "view == personalLogReader.reader", "group": "navigation@2" },
-        { "command": "personalLogReader.bookmarks", "when": "view == personalLogReader.reader", "group": "navigation@3" },
+        { "command": "personalLogReader.bookmarks", "when": "view == personalLogReader.reader", "group": "navigation@2" },
+        { "command": "personalLogReader.chapters", "when": "view == personalLogReader.reader", "group": "navigation@3" },
         { "command": "personalLogReader.search", "when": "view == personalLogReader.reader", "group": "navigation@4" },
         { "command": "personalLogReader.fontSettings", "when": "view == personalLogReader.reader", "group": "navigation@5" },
         { "command": "personalLogReader.encrypt", "when": "view == personalLogReader.reader", "group": "navigation@6" }
