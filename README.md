@@ -12,6 +12,8 @@
 
 也可以通过 VSIX 安装：在“扩展”视图点击右上角的 `…`，选择“从 VSIX 安装...”，然后选择下载的 `.vsix` 文件。
 
+从 1.0.0 升级到 1.1.0 时，请先关闭其他运行旧版插件的 VS Code 窗口；新旧版本无法同步阅读记录。
+
 ### 开始阅读
 
 1. 打开 VS Code 底部面板，选择 **Log**。如果找不到，按 `Ctrl+Shift+P`（macOS 为 `Cmd+Shift+P`），输入并运行“LogVeil：显示 log”。
@@ -30,18 +32,6 @@
 - **搜索**：输入关键词查找当前文件，点击结果跳转；需要时可加载更多结果。书签和搜索面板可返回原阅读位置。
 - **显示设置**：调整字号、字体和文件编码。如果出现乱码，可尝试切换 UTF-8 或 GBK / GB18030。
 - **加密当前文件**：设置密码后，在原文件旁生成一个 `.plog` 加密副本。要阅读副本，请重新打开该 `.plog` 文件并输入密码。
-
-Log 面板打开时，也可以运行“LogVeil：隐藏或显示正文”命令切换正文显示。该命令默认没有快捷键，可在 VS Code 的“键盘快捷方式”中搜索命令名称并自行设置。
-
-选择“自定义文本（支持 *）”可输入 `*.第*次 ***`，匹配如 `58.第58次 测试一下哈` 的行。`*` 表示零个或多个任意字符，连续的 `*` 等同于一个；其他文字、标点及空格按原样匹配，只要行中包含匹配内容即可。输入普通文本时按原文匹配，不自动推断规则。需要匹配字面 `*` 时可使用正则表达式模式。
-
-自定义正则表达式使用 JavaScript 语法（不包含 `/` 分隔符或标志），每行独立匹配。例如 `^\s*第[0-9一二三四五六七八九十]+次`。目录最多显示前 10,000 项；单行超过 65,536 个字符或匹配超时时会停止并提示，可调整文件或规则后重试。
-
-阅读位置、书签和显示设置保存在本机当前 VS Code 用户配置文件中；重新打开阅读器时会恢复上次的文件和位置。切换文件后再打开原文件，可恢复该文件上次保存的位置；不同编码的阅读位置和书签分别保存。插件不会上传文件或阅读记录。文件发生变化或无法访问时，插件会提示重新打开文件；重新打开后索引才会更新。
-
-本地 VS Code 的同一配置文件中的多个窗口共享阅读位置、书签和显示设置。窗口重新获得焦点时跟随最新已保存状态，后台窗口不会自动跳页；主动后退也会更新进度。搜索结果和返回位置仅属于当前窗口。升级到支持同步的版本时，请先关闭其他旧版窗口；新旧版本同时运行无法保证同步。远程扩展宿主不支持上述跨窗口同步。
-
-同步失败时，阅读器会暂停操作并提示原因。窗口重新获得焦点时会尝试恢复，也可以点击错误通知中的“重试”；恢复后会重新同步最新状态。
 
 ### 加密前请注意
 
@@ -66,6 +56,8 @@ After release, search for **LogVeil** in VS Code's **Extensions** view and insta
 
 To install a downloaded VSIX instead, open **Extensions**, click `…` in the upper-right corner, select **Install from VSIX...**, and choose the `.vsix` file.
 
+When upgrading from 1.0.0 to 1.1.0, first close other VS Code windows running the old extension; the two versions cannot synchronize reading data.
+
 ### Start reading
 
 1. Open the bottom panel in VS Code and select **Log**. If you cannot find it, press `Ctrl+Shift+P` (`Cmd+Shift+P` on macOS) and run **LogVeil: Show Log**.
@@ -84,18 +76,6 @@ Use the icons in the panel title bar to:
 - **Search**: Find a keyword in the current file and click a result to jump to it. Load more results when needed. The bookmark and search panels can take you back to your original reading position.
 - **Display settings**: Change the font size, font, or file encoding. If text looks garbled, try UTF-8 or GBK / GB18030.
 - **Encrypt the current file**: Set a password to create an encrypted `.plog` copy next to the original. To read the copy, open the `.plog` file and enter the password.
-
-While the Log panel is visible, you can also run **LogVeil: Hide or Show Content** to toggle the text. There is no default shortcut; search for the command in VS Code's **Keyboard Shortcuts** to assign one.
-
-Choose **Custom text with wildcards** and enter `*.第*次 ***` to match a line such as `58.第58次 测试一下哈`. `*` matches zero or more characters, and consecutive `*` characters are equivalent to one. Other text, punctuation, and spaces are matched literally anywhere in a line. Plain text is matched as written, without automatic rule inference. Use regular expression mode to match a literal `*`.
-
-Custom regular expressions use JavaScript syntax without `/` delimiters or flags, matched separately against each line, for example `^\s*第[0-9一二三四五六七八九十]+次`. The directory displays at most 10,000 entries. Matching stops with a notification if a line exceeds 65,536 characters or a rule times out; adjust the file or rule and retry.
-
-Your reading positions, bookmarks, and display settings are stored locally in the current VS Code profile. Reopening the reader restores the last file and position. After switching files, reopening a previous file restores its last saved position; positions and bookmarks are stored separately for each encoding. The extension does not upload files or reading history. If the file changes or becomes unavailable, the extension prompts you to reopen it; its index is refreshed only when you do so.
-
-Local VS Code windows in the same profile share reading positions, bookmarks, and display settings. A window follows the latest saved state when it regains focus; background windows do not turn pages automatically. Turning backward also updates the saved position. Search results and return positions remain local to each window. Before upgrading to a version with synchronization, close other windows running an older version; mixed versions cannot reliably synchronize. Cross-window synchronization is not supported in remote extension hosts.
-
-If synchronization fails, the reader pauses and reports the cause. It retries when the window regains focus, or you can click **Retry** in the error notification; after recovery, it synchronizes the latest state.
 
 ### Before encrypting
 
